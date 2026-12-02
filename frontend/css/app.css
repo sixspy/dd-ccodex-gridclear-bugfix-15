@@ -594,3 +594,145 @@ select {
 .compact th {
   padding: 0.4rem 0.5rem;
 }
+
+/* gridclear-bugfix-15：审计总开关与日终批次 */
+.audit-switch-panel,
+.eod-panel,
+.calendar-switch-banner {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  padding: 1rem 1.1rem;
+  margin-bottom: 1.25rem;
+}
+
+.audit-switch-panel.is-on,
+.calendar-switch-banner.is-on {
+  border-color: var(--accent-dim);
+  box-shadow: inset 0 0 0 1px rgba(45, 255, 176, 0.12);
+}
+
+.audit-switch-panel.is-off,
+.calendar-switch-banner.is-off {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px rgba(255, 107, 107, 0.18);
+  background: linear-gradient(135deg, rgba(255, 107, 107, 0.08), var(--bg-panel) 55%);
+}
+
+.audit-switch-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.switch-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.switch-title {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.switch-name {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.switch-gate-key {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.switch-pill {
+  display: inline-block;
+  padding: 0.25rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  border: 1px solid var(--border);
+}
+
+.switch-pill.on {
+  color: #04140d;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch-pill.off {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.switch-meta {
+  font-size: 0.78rem;
+}
+
+.switch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.switch-hint {
+  flex-basis: 100%;
+  font-size: 0.8rem;
+}
+
+.feed-title {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 1rem;
+  color: var(--text-muted);
+}
+
+.audit-action {
+  color: var(--text);
+  font-weight: 600;
+  margin: 0 0.35rem;
+}
+
+.eod-panel .toolbar {
+  margin-bottom: 0.75rem;
+}
+
+.ledger-toolbar {
+  margin-top: 0.5rem;
+}
+
+.calendar-switch-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.92rem;
+}
+
+.calendar-switch-banner strong {
+  font-size: 1.05rem;
+}
+
+.calendar-switch-banner.is-on strong {
+  color: var(--accent);
+}
+
+.calendar-switch-banner.is-off strong {
+  color: var(--danger);
+}
+
+@media (max-width: 860px) {
+  .audit-switch-panel {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

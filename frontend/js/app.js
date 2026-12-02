@@ -101,6 +101,8 @@ createApp({
     const units = ref([]);
     const participantRows = ref([]);
     const auditRows = ref([]);
+    const auditSwitch = ref(null);
+    const eodBatches = ref([]);
     const stubErr = ref("");
     const bidForm = ref({
       unit_code: "U-GAS-04",
@@ -116,8 +118,13 @@ createApp({
     const boardKpis = computed(() => {
       if (!board.value) return [];
       const snap = board.value.latest_snapshot;
+      const switchOn = auditSwitch.value && auditSwitch.value.enabled;
       return [
         { label: "申报闸", value: board.value.gate_state === "closed" ? "已关闸" : "开放" },
+        {
+          label: "审计总闸",
+          value: auditSwitch.value ? (switchOn ? "开启" : "关闭·禁日终") : "—",
+        },
         { label: "边际电价", value: snap ? snap.marginal_price : "—" },
         { label: "出清量 MWh", value: snap ? snap.total_cleared_mwh : "—" },
         { label: "快照状态", value: snap ? snap.snapshot_status : "无" },
@@ -223,6 +230,8 @@ createApp({
         loadUnits(),
         loadParticipants(),
         loadAudits(),
+        loadAuditSwitch(),
+        loadEodBatches(),
         loadRuns(),
       ]);
     }
@@ -258,6 +267,42 @@ createApp({
     }
     async function loadAudits() {
       auditRows.value = (await api.audits()).items;
+    }
+    async function loadAuditSwitch() {
+      // 只认服务端持久真态；未加载完成前保持 null，页面显示「加载中」，绝不默认开启
+      auditSwitch.value = await api.auditSwitch();
+    }
+    async function loadEodBatches() {
+      eodBatches.value = (await api.eodBatches()).items;
+    }
+
+    async function toggleAuditSwitch(next) {
+      try {
+        const data = await api.setAuditSwitch(next, next ? "页面开启审计总闸" : "页面关闭审计总闸");
+        // 以服务端响应/回读为准，不做前端乐观翻转（防止关闭显示开启的假通）
+        auditSwitch.value = data;
+        flashOk(next ? "审计总开关已开启，日终落账恢复" : "审计总开关已关闭，日终落账将被同事务拒绝");
+        await Promise.all([loadAuditSwitch(), loadEodBatches(), loadAudits(), loadPeriodBoard()]);
+      } catch (e) {
+        flashErr(e);
+        await loadAuditSwitch().catch(() => {});
+      }
+    }
+
+    async function doRunEod() {
+      try {
+        const cur = periods.value.find((p) => p.id === selectedPeriod.value);
+        const payload = cur && cur.trade_date ? { trade_date: cur.trade_date } : {};
+        const data = await api.runEod(payload);
+        flashOk(
+          `日终批次 ${data.batch_no} 完成：落账 ${data.inserted_rows} 行` +
+            (data.skipped_rows ? `，幂等跳过 ${data.skipped_rows} 行` : "")
+        );
+        await Promise.all([loadLedger(), loadEodBatches(), loadPeriodBoard(), loadAudits()]);
+      } catch (e) {
+        flashErr(e);
+        await loadEodBatches().catch(() => {});
+      }
     }
 
     async function doCloseGate() {
@@ -312,14 +357,12 @@ createApp({
     }
     async function doPromote() {
       try {
-        // BUGFIX-15 埋雷：前端缓存先标升正，不核对后端 formal 实写
-        ledgerRows.value = ledgerRows.value.map((r) =>
-          r.period_id === selectedPeriod.value && r.entry_kind === "draft"
-            ? { ...r, entry_kind: "formal", cached_promote: true }
-            : r
-        );
-        flashOk("草案已升正");
-        await api.post("/api/settlements/promote", { period_id: selectedPeriod.value });
+        // 升正以后端同事务实写为准：成功后重新拉取流水/看板，不做前端缓存假亮
+        const data = await api.post("/api/settlements/promote", {
+          period_id: selectedPeriod.value,
+        });
+        flashOk(`草案已升正 ${data.promoted} 条（后端实写 formal）`);
+        await Promise.all([loadLedger(), loadPeriodBoard(), loadAudits()]);
       } catch (e) {
         flashErr(e);
       }
@@ -411,6 +454,8 @@ createApp({
       units,
       participantRows,
       auditRows,
+      auditSwitch,
+      eodBatches,
       stubErr,
       canDispatch,
       canTrade,
@@ -418,6 +463,11 @@ createApp({
       logout,
       loadPeriodBoard,
       loadBids,
+      loadLedger,
+      loadAuditSwitch,
+      loadEodBatches,
+      toggleAuditSwitch,
+      doRunEod,
       doCloseGate,
       doFormalRun,
       doTrialRun,

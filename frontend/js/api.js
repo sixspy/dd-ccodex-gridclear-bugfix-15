@@ -50,6 +50,17 @@ export function createApi(tokenRef) {
       request(`/api/congestion/${pid}/lock`, { method: "POST", body: { remark } }),
     imbalance: () => request("/api/imbalance/list"),
     audits: () => request("/api/audit/logs"),
+    auditSwitch: () => request("/api/audit/switch"),
+    setAuditSwitch: (enabled, remark = "") =>
+      request("/api/audit/switch", { method: "POST", body: { enabled, remark } }),
+    eodBatches: (tradeDate) =>
+      request(
+        `/api/settlements/eod/batches${
+          tradeDate ? `?trade_date=${encodeURIComponent(tradeDate)}` : ""
+        }`
+      ),
+    runEod: (payload) =>
+      request("/api/settlements/eod/run", { method: "POST", body: payload || {} }),
     runs: () => request("/api/clearings/runs"),
   };
 }

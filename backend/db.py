@@ -154,10 +154,12 @@ CREATE TABLE IF NOT EXISTS settlement_entries(
   amount_yuan REAL NOT NULL,
   entry_kind TEXT NOT NULL,
   snapshot_id INTEGER,
+  eod_batch_id INTEGER,
   created_at TEXT NOT NULL,
   created_by TEXT NOT NULL,
   FOREIGN KEY(period_id) REFERENCES delivery_periods(id),
-  FOREIGN KEY(snapshot_id) REFERENCES clearing_snapshots(id)
+  FOREIGN KEY(snapshot_id) REFERENCES clearing_snapshots(id),
+  FOREIGN KEY(eod_batch_id) REFERENCES eod_batches(id)
 );
 
 CREATE TABLE IF NOT EXISTS congestion_locks(
@@ -206,7 +208,43 @@ CREATE TABLE IF NOT EXISTS row_locks(
   acquired_at TEXT NOT NULL,
   ttl_seconds INTEGER NOT NULL DEFAULT 300
 );
+
+-- gridclear-bugfix-15：审计总开关（日终落账总闸），单行 id=1。
+-- enabled=0 时，日终批次/正式结算写口必须在同一事务内拒绝落账。
+CREATE TABLE IF NOT EXISTS audit_switch(
+  id INTEGER PRIMARY KEY CHECK (id=1),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT,
+  updated_at TEXT,
+  remark TEXT NOT NULL DEFAULT ''
+);
+
+-- gridclear-bugfix-15：日终结算批次（开关落账卡位的批次记录）。
+-- 关闸拒写走事务回滚，因此关闭态不会产生任何批次行（列表为空）。
+CREATE TABLE IF NOT EXISTS eod_batches(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_no TEXT UNIQUE NOT NULL,
+  trade_date TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'day',
+  period_id INTEGER,
+  switch_enabled INTEGER NOT NULL DEFAULT 1,
+  gate_key TEXT NOT NULL DEFAULT '开关落账卡位',
+  status TEXT NOT NULL DEFAULT 'posted',
+  period_count INTEGER NOT NULL DEFAULT 0,
+  inserted_rows INTEGER NOT NULL DEFAULT 0,
+  skipped_rows INTEGER NOT NULL DEFAULT 0,
+  total_energy_mwh REAL NOT NULL DEFAULT 0,
+  total_amount_yuan REAL NOT NULL DEFAULT 0,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_eod_batches_trade_date ON eod_batches(trade_date, id DESC);
 """
+
+# 开关落账卡位键：审计开关核验与日终落账共用的事务卡位标识。
+AUDIT_GATE_KEY = "开关落账卡位"
 
 
 def write_audit(
@@ -385,14 +423,37 @@ def seed_gate_rows(conn: sqlite3.Connection) -> None:
         )
 
 
+def seed_audit_switch(conn: sqlite3.Connection) -> None:
+    """审计总开关默认开启，保证既有结算链路行为不变；关闭由 dispatcher 显式操作。"""
+    conn.execute(
+        """INSERT OR IGNORE INTO audit_switch(id,enabled,updated_by,updated_at,remark)
+           VALUES (1,1,'system',?, '审计总开关默认开启（日终落账总闸）')""",
+        (now_iso(),),
+    )
+
+
+def migrate_schema(conn: sqlite3.Connection) -> None:
+    """对旧库做幂等列迁移（新库 SCHEMA 已含列，PRAGMA 检查后跳过）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(settlement_entries)").fetchall()}
+    if "eod_batch_id" not in cols:
+        conn.execute("ALTER TABLE settlement_entries ADD COLUMN eod_batch_id INTEGER")
+    # 依赖新列的索引放在列迁移之后创建，避免旧库 executescript 阶段报缺列
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_settlement_eod_batch "
+        "ON settlement_entries(eod_batch_id)"
+    )
+
+
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        migrate_schema(conn)
         seed_users(conn)
         seed_market(conn)
         seed_participants_and_units(conn)
         seed_bids(conn)
         seed_gate_rows(conn)
+        seed_audit_switch(conn)
         conn.commit()
 
 
@@ -445,3 +506,13 @@ def congestion_is_locked(conn: sqlite3.Connection, period_id: int) -> bool:
         "SELECT locked FROM congestion_locks WHERE period_id=?", (period_id,)
     ).fetchone()
     return bool(row and row["locked"] == 1)
+
+
+def get_audit_switch(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """读取审计总开关单行（id=1）。缺行时调用方按开启兜底并应补种子。"""
+    return conn.execute("SELECT * FROM audit_switch WHERE id=1").fetchone()
+
+
+def audit_switch_enabled(conn: sqlite3.Connection) -> bool:
+    row = get_audit_switch(conn)
+    return bool(row is None or row["enabled"] == 1)
